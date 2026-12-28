@@ -12,17 +12,47 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
-        with: {node-version: 22}
+        with:
+          node-version: 22
       - uses: actions/setup-java@v5
-        with: {distribution: temurin, java-version: 21}
-      - run: npm install
-      - run: npm run build
-      - run: npx cap add android && npx cap sync android
-      - run: cd android && chmod +x gradlew && ./gradlew assembleDebug
-      - run: cp android/app/build/outputs/apk/debug/app-debug.apk NeonPulso.apk
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Localizar el proyecto
+        run: |
+          for z in neon-pulso*.zip; do
+            if [ -f "$z" ]; then unzip -oq "$z"; fi
+          done
+          PKG=$(grep -rl '"neon-pulso"' --include=package.json --exclude-dir=node_modules . | head -n1)
+          if [ -z "$PKG" ]; then
+            echo "::error::Falta el proyecto. Sube neon-pulso.zip a la raiz del repositorio."
+            ls -la
+            exit 1
+          fi
+          DIR=$(dirname "$PKG")
+          for f in index.html src/main.js src/audio.js src/models.js src/db.js; do
+            if [ ! -f "$DIR/$f" ]; then echo "::error::Falta el archivo $f"; exit 1; fi
+          done
+          echo "APP_DIR=$DIR" >> "$GITHUB_ENV"
+      - name: Compilar la parte web
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          npm install
+          npm run build
+          npx cap add android
+          npx cap sync android
+      - name: Compilar el APK
+        working-directory: ${{ env.APP_DIR }}/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "$GITHUB_WORKSPACE/NeonPulso.apk"
       - uses: actions/upload-artifact@v6
-        with: {name: NeonPulso-apk, path: NeonPulso.apk}
-      - if: github.event_name == 'release'
+        with:
+          name: NeonPulso-apk
+          path: NeonPulso.apk
+      - name: Adjuntar al release
+        if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$GITHUB_REF_NAME" NeonPulso.apk
